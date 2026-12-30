@@ -10,18 +10,32 @@ class Program
     [DllImport("user32.dll", SetLastError = true)]
     static extern bool RegisterHotKey(nint hwnd, int id, uint modifiers, uint key);
 
+    static bool Recover(bool stop, bool exited, bool ready, double elapsed) =>
+        stop || exited || (!ready && elapsed > 25);
+
     [STAThread]
     static int Main(string[] args) => Guard(args, () =>
     {
         if (args is ["--self-test"])
         {
             Check(!Session.Ours(null) && !Session.Ours("explorer.exe"));
+            Check(Recover(true, false, true, 1) && Recover(false, true, true, 1));
+            Check(!Recover(false, false, false, 24) && Recover(false, false, false, 26));
+            Check(!Recover(false, false, true, 60));
             Check(Session.Ours("\"" + Path.Combine(Install, "SmoothRecovery.exe") + "\""));
             return;
         }
         if (args is ["--restore"])
         {
-            if (EventWaitHandle.TryOpenExisting(Session.ExitName, out var restore)) { restore.Set(); return; }
+            if (EventWaitHandle.TryOpenExisting(Session.ExitName, out var restore))
+            {
+                restore.Set();
+                if (EventWaitHandle.TryOpenExisting(Session.ActiveName, out var active))
+                {
+                    active.Dispose();
+                    return;
+                }
+            }
             if (Session.Ours(Session.Current)) { Session.Restore(); Explorer(); }
             return;
         }
@@ -47,7 +61,7 @@ class Program
             var clock = Stopwatch.StartNew();
             timer.Tick += (_, _) =>
             {
-                if (stop.WaitOne(0) || host.HasExited || (!ready.WaitOne(0) && clock.Elapsed.TotalSeconds > 25))
+                if (Recover(stop.WaitOne(0), host.HasExited, ready.WaitOne(0), clock.Elapsed.TotalSeconds))
                     app.Shutdown();
             };
             timer.Start();
